@@ -33,6 +33,13 @@ from lstm_model import NextIconLSTM
 
 REAL_WEIGHT = 3
 
+# Model and optimizer settings. Chosen by comparing 27 settings on held-out
+# example sequences and keeping the smallest model that scored as well as the best.
+EMBED_DIM = 12
+HIDDEN_DIM = 16
+LEARNING_RATE = 0.01
+WEIGHT_DECAY = 1e-3
+
 # Icons that can appear inside a built sentence. Request icons (medicine,
 # toilet, emergency, hurt, ...) are excluded: the board sends them as
 # requests immediately instead of adding them to the sentence.
@@ -214,20 +221,25 @@ def _is_math(seq):
 
 
 def _evaluate(predict, sentences):
-    """Top-1 / top-3 next-icon accuracy at every position after the first icon,
-    reported overall and per slice. Returns {slice: {top1, top3, n}}."""
-    counts = {name: [0, 0, 0] for name in SLICES}
+    """Top-1 / top-3 next-icon accuracy and mean reciprocal rank (MRR) at every
+    position after the first icon, reported overall and per slice. `predict`
+    returns a full ranking; an icon missing from it scores a reciprocal rank of 0.
+    Returns {slice: {top1, top3, mrr, n}}."""
+    counts = {name: [0, 0, 0.0, 0] for name in SLICES}
     for seq in sentences:
         for t in range(1, len(seq)):
             ranked = predict(seq[:t])
+            rr = 1.0 / (ranked.index(seq[t]) + 1) if seq[t] in ranked else 0.0
             for name, keep in SLICES.items():
                 if keep(seq, t):
                     c = counts[name]
                     c[0] += ranked[:1] == [seq[t]]
                     c[1] += seq[t] in ranked[:3]
-                    c[2] += 1
-    return {name: {"top1": h1 / n if n else None, "top3": h3 / n if n else None, "n": n}
-            for name, (h1, h3, n) in counts.items()}
+                    c[2] += rr
+                    c[3] += 1
+    return {name: {"top1": h1 / n if n else None, "top3": h3 / n if n else None,
+                   "mrr": rr / n if n else None, "n": n}
+            for name, (h1, h3, rr, n) in counts.items()}
 
 
 def _perplexity(model, sentences):
@@ -243,7 +255,7 @@ def _perplexity(model, sentences):
 
 def _unigram_baseline(train):
     ranked = [w for w, _ in Counter(t for s in train for t in s).most_common()]
-    return lambda prefix: [w for w in ranked if w != prefix[-1]][:3]
+    return lambda prefix: [w for w in ranked if w != prefix[-1]]
 
 
 def _bigram_baseline(train):
@@ -257,8 +269,8 @@ def _bigram_baseline(train):
     def predict(prefix):
         last = prefix[-1]
         out = [w for w, _ in counts[last].most_common() if w != last]
-        out += [w for w in fallback if w != last and w not in out]
-        return out[:3]
+        seen = set(out)
+        return out + [w for w in fallback if w != last and w not in seen]
     return predict
 
 
@@ -317,13 +329,14 @@ def _write_report(path_base, report):
         f"{ev['test_frac']:.0%} of distinct sentences held out, repeated over {len(ev['seeds'])} random "
         f"splits (seeds {', '.join(map(str, ev['seeds']))}); mean ± standard deviation. "
         "Every position after the first icon is scored; the icon just tapped is never suggested.", "",
-        "| Slice | Positions | Model | Top-1 | Top-3 |", "|---|---|---|---|---|",
+        "| Slice | Positions | Model | Top-1 | Top-3 | MRR |", "|---|---|---|---|---|---|",
     ]
     for name in SLICES:
         n = ev["summary"]["lstm"][name]["n"]
         for model in ("lstm", "bigram", "unigram"):
             s = ev["summary"][model][name]
-            lines.append(f"| {name} | {n:.0f} | {model} | {pm(s['top1'])} | {pm(s['top3'])} |")
+            mrr = f"{s['mrr']['mean']:.3f} ± {s['mrr']['std']:.3f}"
+            lines.append(f"| {name} | {n:.0f} | {model} | {pm(s['top1'])} | {pm(s['top3'])} | {mrr} |")
     ppl = ev["summary"]["lstm_perplexity"]
     lines += ["", f"LSTM held-out perplexity: {ppl['mean']:.2f} ± {ppl['std']:.2f}", "",
               "## Training loss (final model)", "", "| Epoch | Loss |", "|---|---|"]
@@ -360,11 +373,12 @@ def main():
     runs = []
     for s in seeds:
         train_set, test_set = _split(corpus, s, args.test_frac)
-        probe = NextIconLSTM(ICON_IDS)
-        probe.train(train_set, epochs=args.epochs, verbose=False)
+        probe = NextIconLSTM(ICON_IDS, embed_dim=EMBED_DIM, hidden_dim=HIDDEN_DIM)
+        probe.train(train_set, epochs=args.epochs, lr=LEARNING_RATE,
+                    weight_decay=WEIGHT_DECAY, verbose=False)
         run = {
             "seed": s, "train_sequences": len(train_set), "test_sentences": len(test_set),
-            "lstm": _evaluate(lambda p: [w for w, _ in probe.predict(p, 3)], test_set),
+            "lstm": _evaluate(lambda p: [w for w, _ in probe.predict(p, len(probe.vocab))], test_set),
             "bigram": _evaluate(_bigram_baseline(train_set), test_set),
             "unigram": _evaluate(_unigram_baseline(train_set), test_set),
             "lstm_perplexity": _perplexity(probe, test_set),
@@ -378,7 +392,7 @@ def main():
         summary[model] = {}
         for name in SLICES:
             entry = {"n": sum(r[model][name]["n"] for r in runs) / len(runs)}
-            for metric in ("top1", "top3"):
+            for metric in ("top1", "top3", "mrr"):
                 m, sd = _mean_std([r[model][name][metric] for r in runs])
                 entry[metric] = {"mean": m, "std": sd}
             summary[model][name] = entry
@@ -389,9 +403,9 @@ def main():
         print(f"held-out mean  {model:8s} top-1 {a['top1']['mean']:.1%}  top-3 {a['top3']['mean']:.1%}")
 
     # Final model on everything.
-    model = NextIconLSTM(ICON_IDS)
+    model = NextIconLSTM(ICON_IDS, embed_dim=EMBED_DIM, hidden_dim=HIDDEN_DIM)
     start = time.perf_counter()
-    curve = model.train(corpus, epochs=args.epochs)
+    curve = model.train(corpus, epochs=args.epochs, lr=LEARNING_RATE, weight_decay=WEIGHT_DECAY)
     train_seconds = time.perf_counter() - start
     model.save(args.out)
     print(f"saved {args.out}")
@@ -400,7 +414,7 @@ def main():
     distinct = {tuple(s) for s in corpus}
     report = {
         "generated": dt.datetime.now().isoformat(timespec="seconds"),
-        "config": {"epochs": args.epochs, "lr": 0.01, "weight_decay": 1e-4, "clip": 5.0,
+        "config": {"epochs": args.epochs, "lr": LEARNING_RATE, "weight_decay": WEIGHT_DECAY, "clip": 5.0,
                    "embed_dim": model.D, "hidden_dim": model.H,
                    "parameters": int(sum(v.size for v in model.params.values()))},
         "data": {"vocab_size": len(model.vocab) - 1, "real_sentences": len(real),

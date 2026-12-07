@@ -1601,6 +1601,9 @@ class PredictNextSchema(BaseModel):
     top_k: int          = 3
 
 
+# The student app now runs the LSTM on the phone (utils/lstmPredict.ts, using
+# lstm_weights.json exported by export_lstm_json.py). This endpoint is kept only
+# as a backup for when the on-device model can't be loaded.
 @app.post("/api/predict-next/")
 def predict_next_icon(
     data: PredictNextSchema,
