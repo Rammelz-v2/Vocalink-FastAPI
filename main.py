@@ -208,7 +208,162 @@ class SessionParticipant(Base):
     joined_at  = Column(String, default=lambda: dt.datetime.utcnow().isoformat())
     left_at    = Column(String, nullable=True)
 
+class IconLibrary(Base):
+    __tablename__ = "icon_library"
+    id       = Column(String, primary_key=True)   # e.g. "water", "happy"
+    label    = Column(String, nullable=False)
+    emoji    = Column(String, nullable=False)
+    category = Column(String, nullable=False)
+    bg       = Column(String, nullable=False)      # hex background colour
+
 Base.metadata.create_all(bind=engine)
+
+# ── Seed icon_library once on startup ────────────────────────────────────────
+_ICON_SEED = [
+    ("water",         "Water",          "💧",  "needs",         "#E6F1FB"),
+    ("food",          "Food",           "🍎",  "needs",         "#FAEEDA"),
+    ("toilet",        "Bathroom",       "🚻",  "needs",         "#E1F5EE"),
+    ("rest",          "Rest",           "😴",  "needs",         "#EEEDFE"),
+    ("medicine",      "Medicine",       "💊",  "needs",         "#FCEBEB"),
+    ("bag",           "My bag",         "🎒",  "needs",         "#F1EFE8"),
+    ("happy",         "Happy",          "😊",  "emotions",      "#FAEEDA"),
+    ("sad",           "Sad",            "😢",  "emotions",      "#E6F1FB"),
+    ("sick",          "Sick",           "🤒",  "emotions",      "#FCEBEB"),
+    ("scared",        "Scared",         "😨",  "emotions",      "#EEEDFE"),
+    ("angry",         "Angry",          "😠",  "emotions",      "#FCEBEB"),
+    ("confused",      "Confused",       "😕",  "emotions",      "#E1F5EE"),
+    ("help",          "Help me",        "✋",  "classroom",     "#FAEEDA"),
+    ("question",      "Question",       "❓",  "classroom",     "#E6F1FB"),
+    ("done",          "I'm done",       "📖",  "classroom",     "#E1F5EE"),
+    ("repeat",        "Repeat",         "🔁",  "classroom",     "#EEEDFE"),
+    ("teacher",       "Teacher",        "👩‍🏫","classroom",     "#F1EFE8"),
+    ("understand",    "Understand",     "💡",  "classroom",     "#FAEEDA"),
+    ("yes",           "Yes",            "✅",  "actions",       "#E1F5EE"),
+    ("no",            "No",             "❌",  "actions",       "#FCEBEB"),
+    ("please",        "Please",         "🙏",  "actions",       "#EEEDFE"),
+    ("thankyou",      "Thank you",      "🙏",  "actions",       "#E1F5EE"),
+    ("wait",          "Wait",           "⏳",  "actions",       "#FAEEDA"),
+    ("stop",          "Stop",           "🛑",  "actions",       "#FCEBEB"),
+    ("emergency",     "Emergency",      "🚨",  "emergency",     "#FEE2E2"),
+    ("hurt",          "I'm hurt",       "🤕",  "emergency",     "#FEE2E2"),
+    ("stomachache",   "Tummy hurts",    "🤢",  "emergency",     "#FEE2E2"),
+    ("dizzy",         "Dizzy",          "😵",  "emergency",     "#FEE2E2"),
+    ("unsafe",        "Not safe",       "⚠️",  "emergency",     "#FEF3C7"),
+    ("get_adult",     "Get adult",      "🙋",  "emergency",     "#FEF3C7"),
+    ("math_plus",     "Plus",           "➕",  "math",          "#DBEAFE"),
+    ("math_minus",    "Minus",          "➖",  "math",          "#DBEAFE"),
+    ("math_times",    "Times",          "✖️",  "math",          "#DBEAFE"),
+    ("math_divide",   "Divide",         "➗",  "math",          "#DBEAFE"),
+    ("math_equals",   "Equals",         "🟰",  "math",          "#DBEAFE"),
+    ("math_numbers",  "Numbers",        "🔢",  "math",          "#E0E7FF"),
+    ("math_count",    "Count",          "🧮",  "math",          "#E0E7FF"),
+    ("math_shapes",   "Shapes",         "📐",  "math",          "#E0E7FF"),
+    ("math_measure",  "Measure",        "📏",  "math",          "#E0E7FF"),
+    ("math_more",     "More",           "⬆️",  "math",          "#DCFCE7"),
+    ("math_less",     "Less",           "⬇️",  "math",          "#DCFCE7"),
+    ("math_answer",   "My answer",      "📝",  "math",          "#FEF9C3"),
+    ("num_0",         "0",              "0️⃣",  "math",          "#E0E7FF"),
+    ("num_1",         "1",              "1️⃣",  "math",          "#E0E7FF"),
+    ("num_2",         "2",              "2️⃣",  "math",          "#E0E7FF"),
+    ("num_3",         "3",              "3️⃣",  "math",          "#E0E7FF"),
+    ("num_4",         "4",              "4️⃣",  "math",          "#E0E7FF"),
+    ("num_5",         "5",              "5️⃣",  "math",          "#E0E7FF"),
+    ("num_6",         "6",              "6️⃣",  "math",          "#E0E7FF"),
+    ("num_7",         "7",              "7️⃣",  "math",          "#E0E7FF"),
+    ("num_8",         "8",              "8️⃣",  "math",          "#E0E7FF"),
+    ("num_9",         "9",              "9️⃣",  "math",          "#E0E7FF"),
+    ("num_10",        "10",             "🔟",  "math",          "#E0E7FF"),
+    ("comm_hello",    "Hello",          "👋",  "communication", "#FCE7F3"),
+    ("comm_sorry",    "Sorry",          "😔",  "communication", "#FCE7F3"),
+    ("comm_excuse",   "Excuse me",      "🙇",  "communication", "#FCE7F3"),
+    ("comm_goodjob",  "Good job",       "👏",  "communication", "#FCE7F3"),
+    ("comm_myturn",   "My turn",        "👉",  "communication", "#EDE9FE"),
+    ("comm_yourturn", "Your turn",      "👈",  "communication", "#EDE9FE"),
+    ("comm_talk",     "Talk to me",     "💬",  "communication", "#EDE9FE"),
+    ("comm_listen",   "Listen",         "👂",  "communication", "#EDE9FE"),
+    ("comm_louder",   "Louder",         "🔊",  "communication", "#E0F2FE"),
+    ("comm_slower",   "Slow down",      "🐢",  "communication", "#E0F2FE"),
+    ("cold",          "I'm cold",       "🥶",  "needs",         "#E6F1FB"),
+    ("hot",           "Too hot",        "🥵",  "needs",         "#FCEBEB"),
+    ("too_loud",      "Too loud",       "🔇",  "needs",         "#EEEDFE"),
+    ("pencil",        "Need pencil",    "✏️",  "needs",         "#FAEEDA"),
+    ("tissue",        "Tissue",         "🤧",  "needs",         "#E1F5EE"),
+    ("need_break",    "Need a break",   "⏸️",  "needs",         "#F1EFE8"),
+    ("go_outside",    "Go outside",     "🌳",  "needs",         "#E1F5EE"),
+    ("fix_chair",     "Fix my seat",    "🪑",  "needs",         "#F1EFE8"),
+    ("excited",       "Excited",        "🤩",  "emotions",      "#FAEEDA"),
+    ("tired",         "Tired",          "😴",  "emotions",      "#E6F1FB"),
+    ("bored",         "Bored",          "😑",  "emotions",      "#EEEDFE"),
+    ("worried",       "Worried",        "😟",  "emotions",      "#FCEBEB"),
+    ("frustrated",    "Frustrated",     "😤",  "emotions",      "#FCEBEB"),
+    ("calm",          "Calm",           "😌",  "emotions",      "#E1F5EE"),
+    ("proud",         "Proud",          "🏆",  "emotions",      "#FAEEDA"),
+    ("embarrassed",   "Embarrassed",    "😳",  "emotions",      "#EEEDFE"),
+    ("not_understand","Don't get it",   "🤔",  "classroom",     "#E6F1FB"),
+    ("more_time",     "More time",      "⏰",  "classroom",     "#FAEEDA"),
+    ("write",         "Write",          "✍️",  "classroom",     "#E1F5EE"),
+    ("read",          "Read",           "📚",  "classroom",     "#F1EFE8"),
+    ("group_work",    "Group work",     "👥",  "classroom",     "#EEEDFE"),
+    ("worksheet",     "Worksheet",      "📄",  "classroom",     "#FAEEDA"),
+    ("computer",      "Computer",       "💻",  "classroom",     "#E6F1FB"),
+    ("show_me",       "Show me",        "👁️",  "classroom",     "#FAEEDA"),
+    ("notebook",      "Notebook",       "📓",  "classroom",     "#E1F5EE"),
+    ("sit_down",      "Sit down",       "🪑",  "classroom",     "#F1EFE8"),
+    ("line_up",       "Line up",        "🚶",  "classroom",     "#E1F5EE"),
+    ("activity",      "Activity",       "🎯",  "classroom",     "#EEEDFE"),
+    ("more_a",        "More",           "🔼",  "actions",       "#E1F5EE"),
+    ("give_me",       "Give me",        "🤲",  "actions",       "#FAEEDA"),
+    ("come_here",     "Come here",      "🫵",  "actions",       "#EEEDFE"),
+    ("open_it",       "Open",           "🔓",  "actions",       "#E1F5EE"),
+    ("finished",      "Finished",       "🏁",  "actions",       "#E1F5EE"),
+    ("go_a",          "Go",             "🚶",  "actions",       "#FAEEDA"),
+    ("try_it",        "Try",            "💪",  "actions",       "#EEEDFE"),
+    ("again",         "Again",          "🔄",  "actions",       "#E6F1FB"),
+    ("headache",      "Headache",       "🤯",  "emergency",     "#FEE2E2"),
+    ("cant_breathe",  "Can't breathe",  "😮‍💨","emergency",     "#FEE2E2"),
+    ("bleeding",      "Bleeding",       "🩸",  "emergency",     "#FEE2E2"),
+    ("very_scared",   "Very scared",    "😱",  "emergency",     "#FEE2E2"),
+    ("being_bullied", "Being bullied",  "😢",  "emergency",     "#FEF3C7"),
+    ("fell_down",     "I fell",         "🤸",  "emergency",     "#FEE2E2"),
+    ("fever",         "Fever",          "🌡️",  "emergency",     "#FEE2E2"),
+    ("math_time",     "Time",           "🕐",  "math",          "#DBEAFE"),
+    ("math_money",    "Money",          "💵",  "math",          "#DBEAFE"),
+    ("math_pattern",  "Pattern",        "🔷",  "math",          "#E0E7FF"),
+    ("math_bigger",   "Bigger",         "🔼",  "math",          "#DCFCE7"),
+    ("math_smaller",  "Smaller",        "🔽",  "math",          "#DCFCE7"),
+    ("math_hundred",  "Hundred",        "💯",  "math",          "#E0E7FF"),
+    ("comm_goodbye",      "Goodbye",      "🤚", "communication", "#FCE7F3"),
+    ("comm_good_morning", "Good morning", "☀️", "communication", "#FCE7F3"),
+    ("comm_i_want",       "I want",       "🙋", "communication", "#EDE9FE"),
+    ("comm_i_like",       "I like",       "❤️", "communication", "#FCE7F3"),
+    ("comm_i_dont_like",  "I don't like", "💔", "communication", "#FCE7F3"),
+    ("comm_friend",       "Friend",       "🤝", "communication", "#EDE9FE"),
+    ("comm_agree",        "I agree",      "👍", "communication", "#E0F2FE"),
+    ("comm_disagree",     "I disagree",   "👎", "communication", "#E0F2FE"),
+    ("people_me",        "Me",        "🙍",  "people", "#FFF7ED"),
+    ("people_mom",       "Mom",       "👩",  "people", "#FFF7ED"),
+    ("people_dad",       "Dad",       "👨",  "people", "#FFF7ED"),
+    ("people_teacher",   "Teacher",   "👩‍🏫","people", "#FFF7ED"),
+    ("people_friend",    "Friend",    "🧑",  "people", "#FFF7ED"),
+    ("people_nurse",     "Nurse",     "🩺",  "people", "#FFEDD5"),
+    ("people_classmate", "Classmate", "👫",  "people", "#FFF7ED"),
+    ("people_principal", "Principal", "💼",  "people", "#FFEDD5"),
+    ("people_aide",      "Aide",      "🤗",  "people", "#FFEDD5"),
+]
+
+def _seed_icons():
+    db = SessionLocal()
+    try:
+        if db.query(IconLibrary).count() == 0:
+            db.bulk_insert_mappings(IconLibrary, [
+                {"id": r[0], "label": r[1], "emoji": r[2], "category": r[3], "bg": r[4]}
+                for r in _ICON_SEED
+            ])
+            db.commit()
+    finally:
+        db.close()
+
+threading.Thread(target=_seed_icons, daemon=True).start()
 
 # ── Safe auto-migrations for existing DBs ────────────────────────────────────
 _migrations = [
@@ -381,7 +536,22 @@ def _make_code(n: int = 6) -> str:
 
 
 # ─────────────────────────────────────────────
-# 5. AUTH
+# 5. ICON LIBRARY
+# ─────────────────────────────────────────────
+
+@app.get("/api/icons/")
+def list_icons(category: Optional[str] = None, db: Session = Depends(get_db)):
+    q = db.query(IconLibrary)
+    if category:
+        q = q.filter(IconLibrary.category == category)
+    return [
+        {"id": i.id, "label": i.label, "emoji": i.emoji, "category": i.category, "bg": i.bg}
+        for i in q.order_by(IconLibrary.id).all()
+    ]
+
+
+# ─────────────────────────────────────────────
+# 6. AUTH
 # ─────────────────────────────────────────────
 
 @app.post("/api/auth/register/")
