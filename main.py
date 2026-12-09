@@ -914,12 +914,12 @@ def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Session not found or no longer active.")
 
     display = (data.name or "Student").strip() or "Student"
-    anon_id  = random_string(10)
+    anon_id  = _make_code(10)
     username = f"anon_{anon_id}"
     user = User(
         username=username,
         email=f"{username}@vocalink.anon",
-        hashed_password=pwd_context.hash(random_string(24)),
+        hashed_password=pwd_context.hash(_make_code(24)),
         status="STUDENT",
         is_verified=1,
     )
