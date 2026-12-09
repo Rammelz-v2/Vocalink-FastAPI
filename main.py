@@ -177,14 +177,15 @@ class CCMessage(Base):
 
 class AACLog(Base):
     __tablename__ = "aac_logs"
-    id         = Column(Integer, primary_key=True, index=True)
-    user_id    = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"))
-    session_id = Column(Integer, ForeignKey("class_sessions.id", ondelete="SET NULL"), nullable=True)
-    icon_id    = Column(String)
-    icon_label = Column(String)
-    message    = Column(String, nullable=True)
-    icon_sequence = Column(String, nullable=True)   # JSON list of icon_ids in a sent message (LSTM training data)
-    tapped_at  = Column(String, default=lambda: dt.datetime.utcnow().isoformat())
+    id           = Column(Integer, primary_key=True, index=True)
+    user_id      = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"))
+    session_id   = Column(Integer, ForeignKey("class_sessions.id", ondelete="SET NULL"), nullable=True)
+    student_name = Column(String, nullable=True)     # captured name at log time — survives account deletion
+    icon_id      = Column(String)
+    icon_label   = Column(String)
+    message      = Column(String, nullable=True)
+    icon_sequence = Column(String, nullable=True)    # JSON list of icon_ids in a sent message (LSTM training data)
+    tapped_at    = Column(String, default=lambda: dt.datetime.utcnow().isoformat())
 
 class CommunicationRequest(Base):
     __tablename__ = "communication_requests"
@@ -388,6 +389,7 @@ _migrations = [
     ("class_sessions",   "ended_reason VARCHAR"),
     ("class_sessions",   "ended_at VARCHAR"),
     ("aac_logs",         "icon_sequence VARCHAR"),
+    ("aac_logs",         "student_name VARCHAR"),
 ]
 for _table, _col in _migrations:
     try:
@@ -843,6 +845,23 @@ def check_teacher_session(
     return {"active": False, "session_code": None}
 
 
+@app.get("/api/sessions/check/{code}")
+def check_session_code(code: str, db: Session = Depends(get_db)):
+    """No-auth endpoint: mobile join screen pings this to verify the code before asking for a name."""
+    sess = db.query(ClassSession).filter_by(session_code=code.upper(), is_active=True).first()
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found or no longer active.")
+    tp = db.query(TeacherProfile).filter_by(id=sess.teacher_id).first()
+    teacher_name = "your teacher"
+    if tp:
+        teacher_name = (
+            tp.display_name
+            or f"{tp.first_name} {tp.last_name}".strip()
+            or "your teacher"
+        )
+    return {"active": True, "session_code": sess.session_code, "teacher_name": teacher_name}
+
+
 @app.post("/api/sessions/join/")
 def join_session(
     data: JoinSessionSchema,
@@ -883,6 +902,7 @@ def join_session(
 
 class AnonJoinSchema(BaseModel):
     code: str
+    name: Optional[str] = None   # display name the student types on the join screen
 
 @app.post("/api/sessions/join-anonymous/")
 def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
@@ -893,6 +913,7 @@ def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
     if not sess:
         raise HTTPException(status_code=404, detail="Session not found or no longer active.")
 
+    display = (data.name or "Student").strip() or "Student"
     anon_id  = random_string(10)
     username = f"anon_{anon_id}"
     user = User(
@@ -905,7 +926,7 @@ def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
 
-    profile = StudentProfile(user_id=user.id, first_name="Student")
+    profile = StudentProfile(user_id=user.id, first_name=display)
     db.add(profile)
     db.flush()
 
@@ -920,6 +941,7 @@ def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
         "token": token,
         "session_code": sess.session_code,
         "user_id": user.id,
+        "display_name": display,
     }
 
 
@@ -1435,14 +1457,18 @@ def log_icon_tap(data: AACLogSchema, db: Session = Depends(get_db), current_user
         ).first()
         if sess:
             session_id = sess.id
+    sp = db.query(StudentProfile).filter_by(user_id=current_user.id).first()
+    student_name = (sp.first_name or "").strip() if sp else ""
+
     db.add(AACLog(
-        user_id    = current_user.id,
-        session_id = session_id,
-        icon_id    = data.icon_id,
-        icon_label = data.icon_label,
-        message    = data.message,
+        user_id      = current_user.id,
+        session_id   = session_id,
+        student_name = student_name or None,
+        icon_id      = data.icon_id,
+        icon_label   = data.icon_label,
+        message      = data.message,
         icon_sequence = json.dumps(data.icon_sequence) if data.icon_sequence else None,
-        tapped_at  = dt.datetime.utcnow().isoformat(),
+        tapped_at    = dt.datetime.utcnow().isoformat(),
     ))
     db.commit()
     return {"message": "Log saved"}
