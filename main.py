@@ -852,12 +852,13 @@ def check_session_code(code: str, db: Session = Depends(get_db)):
     if not sess:
         raise HTTPException(status_code=404, detail="Session not found or no longer active.")
     tp = db.query(TeacherProfile).filter_by(id=sess.teacher_id).first()
-    teacher_name = "your teacher"
+    teacher_name = "Teacher"
     if tp:
         teacher_name = (
             tp.display_name
             or f"{tp.first_name} {tp.last_name}".strip()
-            or "your teacher"
+            or (tp.user.username if tp.user else "")
+            or "Teacher"
         )
     return {"active": True, "session_code": sess.session_code, "teacher_name": teacher_name}
 
