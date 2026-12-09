@@ -976,7 +976,7 @@ def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
     db.commit()
 
     token = jwt.encode(
-        {"sub": str(user.id), "exp": dt.datetime.utcnow() + dt.timedelta(hours=12)},
+        {"user_id": user.id, "exp": dt.datetime.utcnow() + dt.timedelta(hours=12)},
         SECRET_KEY, algorithm=ALGORITHM,
     )
     return {
