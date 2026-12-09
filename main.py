@@ -931,6 +931,15 @@ def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
     db.flush()
 
     db.add(SessionParticipant(session_id=sess.id, user_id=user.id))
+
+    # Notify the teacher's Live CC feed so they know who joined
+    db.add(CCMessage(
+        teacher_id = sess.teacher_id,
+        session_id = sess.id,
+        text       = f"[JOIN] {display} has joined the session.",
+        speaker    = "system",
+        sent_at    = dt.datetime.utcnow().isoformat(),
+    ))
     db.commit()
 
     token = jwt.encode(
