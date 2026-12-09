@@ -902,44 +902,77 @@ def join_session(
 
 class AnonJoinSchema(BaseModel):
     code: str
-    name: Optional[str] = None   # display name the student types on the join screen
+    name: Optional[str] = None      # display name the student types on the join screen
+    device_id: Optional[str] = None # stable per-device ID stored in mobile AsyncStorage
 
 @app.post("/api/sessions/join-anonymous/")
 def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
     """No-login entry: creates a temporary anonymous student, joins the session, returns a JWT.
-    Used by the mobile app when students open VocaLink without an account."""
+    If device_id is supplied and the same device already has an anonymous account, that account
+    is reused (preventing duplicate ghost students when the student taps 'join' multiple times)."""
     code = data.code.strip().upper()
     sess = db.query(ClassSession).filter_by(session_code=code, is_active=True).first()
     if not sess:
         raise HTTPException(status_code=404, detail="Session not found or no longer active.")
 
     display = (data.name or "Student").strip() or "Student"
-    anon_id  = _make_code(10)
-    username = f"anon_{anon_id}"
-    user = User(
-        username=username,
-        email=f"{username}@vocalink.anon",
-        hashed_password=pwd_context.hash(_make_code(24)),
-        status="STUDENT",
-        is_verified=1,
-    )
-    db.add(user)
-    db.flush()
 
-    profile = StudentProfile(user_id=user.id, first_name=display)
-    db.add(profile)
-    db.flush()
+    # ── Dedup: reuse existing anonymous account for this device ───────────────
+    existing_user = None
+    if data.device_id:
+        anon_username = f"anon_{data.device_id}"
+        existing_user = db.query(User).filter_by(username=anon_username, status="STUDENT").first()
 
-    db.add(SessionParticipant(session_id=sess.id, user_id=user.id))
+    if existing_user:
+        # Update display name in case the student typed a different name this time
+        profile = db.query(StudentProfile).filter_by(user_id=existing_user.id).first()
+        if profile:
+            profile.first_name = display
 
-    # Notify the teacher's Live CC feed so they know who joined
-    db.add(CCMessage(
-        teacher_id = sess.teacher_id,
-        session_id = sess.id,
-        text       = f"[JOIN] {display} has joined the session.",
-        speaker    = "system",
-        sent_at    = dt.datetime.utcnow().isoformat(),
-    ))
+        part = db.query(SessionParticipant).filter_by(
+            session_id=sess.id, user_id=existing_user.id
+        ).first()
+        if part:
+            if part.left_at:
+                part.left_at = None  # student left and is now rejoining
+                first_join = True
+            else:
+                first_join = False   # already in session — no duplicate notification
+        else:
+            db.add(SessionParticipant(session_id=sess.id, user_id=existing_user.id))
+            first_join = True
+
+        user = existing_user
+    else:
+        # ── New anonymous user ────────────────────────────────────────────────
+        anon_id  = data.device_id or _make_code(10)
+        username = f"anon_{anon_id}"
+        user = User(
+            username=username,
+            email=f"{username}@vocalink.anon",
+            hashed_password=pwd_context.hash(_make_code(24)),
+            status="STUDENT",
+            is_verified=1,
+        )
+        db.add(user)
+        db.flush()
+
+        profile = StudentProfile(user_id=user.id, first_name=display)
+        db.add(profile)
+        db.flush()
+
+        db.add(SessionParticipant(session_id=sess.id, user_id=user.id))
+        first_join = True
+
+    # Notify teacher only on the very first join (not on reconnects)
+    if first_join:
+        db.add(CCMessage(
+            teacher_id = sess.teacher_id,
+            session_id = sess.id,
+            text       = f"[JOIN] {display} has joined the session.",
+            speaker    = "system",
+            sent_at    = dt.datetime.utcnow().isoformat(),
+        ))
     db.commit()
 
     token = jwt.encode(
@@ -1330,7 +1363,11 @@ def get_cc_messages(
         sess = db.query(ClassSession).filter_by(session_code=session_code.upper(), is_active=True).first()
         if not sess:
             return []
-        cc_q  = db.query(CCMessage).filter(CCMessage.session_id == sess.id)
+        # Exclude system messages ([JOIN] etc.) — students only see actual teacher speech
+        cc_q  = db.query(CCMessage).filter(
+            CCMessage.session_id == sess.id,
+            CCMessage.speaker != "system",
+        )
         aac_q = db.query(AACLog).filter(AACLog.session_id == sess.id)
     else:
         # Teacher live-room: scope to current active session only
