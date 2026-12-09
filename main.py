@@ -881,6 +881,48 @@ def join_session(
     }
 
 
+class AnonJoinSchema(BaseModel):
+    code: str
+
+@app.post("/api/sessions/join-anonymous/")
+def join_anonymous(data: AnonJoinSchema, db: Session = Depends(get_db)):
+    """No-login entry: creates a temporary anonymous student, joins the session, returns a JWT.
+    Used by the mobile app when students open VocaLink without an account."""
+    code = data.code.strip().upper()
+    sess = db.query(ClassSession).filter_by(session_code=code, is_active=True).first()
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found or no longer active.")
+
+    anon_id  = random_string(10)
+    username = f"anon_{anon_id}"
+    user = User(
+        username=username,
+        email=f"{username}@vocalink.anon",
+        hashed_password=pwd_context.hash(random_string(24)),
+        status="STUDENT",
+        is_verified=1,
+    )
+    db.add(user)
+    db.flush()
+
+    profile = StudentProfile(user_id=user.id, first_name="Student")
+    db.add(profile)
+    db.flush()
+
+    db.add(SessionParticipant(session_id=sess.id, user_id=user.id))
+    db.commit()
+
+    token = jwt.encode(
+        {"sub": str(user.id), "exp": dt.datetime.utcnow() + dt.timedelta(hours=12)},
+        SECRET_KEY, algorithm=ALGORITHM,
+    )
+    return {
+        "token": token,
+        "session_code": sess.session_code,
+        "user_id": user.id,
+    }
+
+
 @app.post("/api/sessions/leave/")
 def leave_session(
     db: Session = Depends(get_db),
